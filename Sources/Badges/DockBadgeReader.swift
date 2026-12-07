@@ -35,16 +35,32 @@ enum DockBadgeReader {
         return AXUIElementCreateApplication(dock.processIdentifier)
     }
 
-    /// Relaunches the app — the reliable escape hatch when access was granted while this
-    /// process was already running and the API keeps reporting otherwise.
+    typealias OpenApplication = (URL, NSWorkspace.OpenConfiguration,
+                                 @escaping @Sendable (NSRunningApplication?, Error?) -> Void) -> Void
+
+    /// Relaunches the app after Accessibility access was granted to a running process.
     @MainActor
-    static func relaunchApp() {
+    static func relaunchApp(
+        open: OpenApplication = { url, config, completion in
+            NSWorkspace.shared.openApplication(at: url, configuration: config, completionHandler: completion)
+        },
+        terminate: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
+        showError: @escaping @MainActor (Error) -> Void = { error in NSAlert(error: error).runModal() }
+    ) {
         let url = Bundle.main.bundleURL
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         config.activates = true
-        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+        open(url, config) { application, error in
+            DispatchQueue.main.async {
+                guard application != nil, error == nil else {
+                    showError(error ?? CocoaError(.fileReadUnknown, userInfo: [
+                        NSLocalizedDescriptionKey: "Badges could not relaunch."
+                    ]))
+                    return
+                }
+                terminate()
+            }
         }
     }
 
