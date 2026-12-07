@@ -45,25 +45,12 @@ enum WindowTitleReader {
     /// The main window first — it is the one that carries the count when an app has several.
     private static func titles(of app: AXUIElement) -> [String] {
         var elements: [AXUIElement] = []
-        if let main = element(attribute(app, kAXMainWindowAttribute as String)) {
+        if let main = AXAttributes.element(AXAttributes.attribute(app, kAXMainWindowAttribute as String)) {
             elements.append(main)
         }
-        if let windows = attribute(app, kAXWindowsAttribute as String) as? [AXUIElement] {
+        if let windows = AXAttributes.elements(AXAttributes.attribute(app, kAXWindowsAttribute as String)) {
             elements.append(contentsOf: windows)
         }
-        return elements.compactMap { attribute($0, kAXTitleAttribute as String) as? String }
-    }
-
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value
-    }
-
-    /// `AXUIElement` is a CoreFoundation type, so narrowing a `CFTypeRef` to one needs a
-    /// runtime type check rather than a conditional cast.
-    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
-        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        return elements.compactMap { AXAttributes.attribute($0, kAXTitleAttribute as String) as? String }
     }
 }

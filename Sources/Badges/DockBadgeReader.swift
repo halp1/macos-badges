@@ -17,7 +17,7 @@ enum DockBadgeReader {
 
     static func canReadDock() -> Bool {
         guard let dock = dockElement() else { return false }
-        return attribute(dock, kAXChildrenAttribute as String) != nil
+        return AXAttributes.elements(AXAttributes.attribute(dock, kAXChildrenAttribute as String)) != nil
     }
 
     static func requestAccess() {
@@ -49,7 +49,7 @@ enum DockBadgeReader {
     /// Dock actually answered — the only trustworthy access signal.
     static func snapshot() -> (badges: [String: String], hasAccess: Bool) {
         guard let dock = dockElement(),
-              let children = attribute(dock, kAXChildrenAttribute as String) as? [AXUIElement]
+              let children = AXAttributes.elements(AXAttributes.attribute(dock, kAXChildrenAttribute as String))
         else { return ([:], false) }
 
         var out: [String: String] = [:]
@@ -64,17 +64,17 @@ enum DockBadgeReader {
     private static func walk(_ element: AXUIElement, depth: Int, into out: inout [String: String]) {
         guard depth <= 4 else { return }
 
-        if let label = badgeLabel(attribute(element, "AXStatusLabel") as? String) {
-            if let url = attribute(element, "AXURL") as? NSURL,
+        if let label = badgeLabel(AXAttributes.attribute(element, "AXStatusLabel") as? String) {
+            if let url = AXAttributes.attribute(element, "AXURL") as? NSURL,
                let id = Bundle(url: url as URL)?.bundleIdentifier {
                 out[id] = label
             }
-            if let title = attribute(element, kAXTitleAttribute as String) as? String {
+            if let title = AXAttributes.attribute(element, kAXTitleAttribute as String) as? String {
                 out["name:" + title] = label
             }
         }
 
-        if let children = attribute(element, kAXChildrenAttribute as String) as? [AXUIElement] {
+        if let children = AXAttributes.elements(AXAttributes.attribute(element, kAXChildrenAttribute as String)) {
             for child in children {
                 walk(child, depth: depth + 1, into: &out)
             }
@@ -85,12 +85,6 @@ enum DockBadgeReader {
         guard let label = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !label.isEmpty, BadgeCount.decimalDigits(from: label) != "0" else { return nil }
         return label
-    }
-
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value
     }
 
     /// True when the app has a Dock tile at all — badges are unreadable otherwise.
