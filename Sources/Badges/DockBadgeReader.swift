@@ -11,7 +11,11 @@ enum DockBadgeReader {
     /// the user granted access keeps reporting `false` for its whole lifetime. So trust is
     /// determined functionally — by trying a real Accessibility read on the Dock — and the
     /// flag is only a fast path.
-    static var hasAccess: Bool { canReadDock() || AXIsProcessTrusted() }
+    static var hasAccess: Bool { hasAccess(isTrusted: AXIsProcessTrusted(), probeDock: canReadDock) }
+
+    static func hasAccess(isTrusted: Bool, probeDock: () -> Bool) -> Bool {
+        isTrusted || probeDock()
+    }
 
     static var isTrustedFlag: Bool { AXIsProcessTrusted() }
 
