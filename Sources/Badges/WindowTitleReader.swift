@@ -20,7 +20,20 @@ enum WindowTitleReader {
     }
 
     static func count(forBundleIdentifier id: String) -> String? {
-        titles(forBundleIdentifier: id).lazy.compactMap(extractCount).first
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: id) {
+            if let count = count(of: AXUIElementCreateApplication(app.processIdentifier)) { return count }
+        }
+        return nil
+    }
+
+    static func count(of app: AXUIElement,
+                      read: (AXUIElement, String) -> CFTypeRef? = AXAttributes.attribute) -> String? {
+        var count: String?
+        visitTitles(of: app, read: read) { title in
+            count = parenthesizedCount(in: title)
+            return count != nil
+        }
+        return count == "0" ? nil : count
     }
 
     /// Every window title the app currently shows — what `--dump-titles` reports, so an app
@@ -32,25 +45,38 @@ enum WindowTitleReader {
     }
 
     static func extractCount(from title: String) -> String? {
-        let whole = NSRange(title.startIndex..., in: title)
-        guard let match = pattern.firstMatch(in: title, range: whole),
-              let digits = Range(match.range(at: 1), in: title),
-              let count = BadgeCount.decimalDigits(from: String(title[digits])),
-              count != "0" else {
-            return nil
-        }
-        return count
+        let count = parenthesizedCount(in: title)
+        return count == "0" ? nil : count
     }
 
-    /// The main window first — it is the one that carries the count when an app has several.
+    private static func parenthesizedCount(in title: String) -> String? {
+        let whole = NSRange(title.startIndex..., in: title)
+        guard let match = pattern.firstMatch(in: title, range: whole),
+              let digits = Range(match.range(at: 1), in: title) else { return nil }
+        return BadgeCount.decimalDigits(from: String(title[digits]))
+    }
+
     private static func titles(of app: AXUIElement) -> [String] {
-        var elements: [AXUIElement] = []
-        if let main = AXAttributes.element(AXAttributes.attribute(app, kAXMainWindowAttribute as String)) {
-            elements.append(main)
+        var titles: [String] = []
+        visitTitles(of: app, read: AXAttributes.attribute) {
+            titles.append($0)
+            return false
         }
-        if let windows = AXAttributes.elements(AXAttributes.attribute(app, kAXWindowsAttribute as String)) {
-            elements.append(contentsOf: windows)
+        return titles
+    }
+
+    /// Read the main window first. The visitor returns true once it has the title it needs.
+    private static func visitTitles(of app: AXUIElement,
+                                    read: (AXUIElement, String) -> CFTypeRef?,
+                                    _ visit: (String) -> Bool) {
+        let main = AXAttributes.element(read(app, kAXMainWindowAttribute as String))
+        if let main, let title = read(main, kAXTitleAttribute as String) as? String, visit(title) {
+            return
         }
-        return elements.compactMap { AXAttributes.attribute($0, kAXTitleAttribute as String) as? String }
+        guard let windows = AXAttributes.elements(read(app, kAXWindowsAttribute as String)) else { return }
+        for window in windows {
+            if let main, CFEqual(main, window) { continue }
+            if let title = read(window, kAXTitleAttribute as String) as? String, visit(title) { return }
+        }
     }
 }
