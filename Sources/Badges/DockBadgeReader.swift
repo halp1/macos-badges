@@ -64,8 +64,7 @@ enum DockBadgeReader {
     private static func walk(_ element: AXUIElement, depth: Int, into out: inout [String: String]) {
         guard depth <= 4 else { return }
 
-        if let label = attribute(element, "AXStatusLabel") as? String,
-           !label.trimmingCharacters(in: .whitespaces).isEmpty {
+        if let label = badgeLabel(attribute(element, "AXStatusLabel") as? String) {
             if let url = attribute(element, "AXURL") as? NSURL,
                let id = Bundle(url: url as URL)?.bundleIdentifier {
                 out[id] = label
@@ -80,6 +79,12 @@ enum DockBadgeReader {
                 walk(child, depth: depth + 1, into: &out)
             }
         }
+    }
+
+    static func badgeLabel(_ raw: String?) -> String? {
+        guard let label = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !label.isEmpty, BadgeCount.decimalDigits(from: label) != "0" else { return nil }
+        return label
     }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {

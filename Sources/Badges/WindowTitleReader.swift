@@ -9,7 +9,7 @@ import ApplicationServices
 enum WindowTitleReader {
     /// A parenthesised count anywhere in the title: `Signal (1)`, `(12) Slack`,
     /// `Inbox (1,204) — Mail`.
-    private static let pattern = try! NSRegularExpression(pattern: #"\((\d[\d,]*)\)"#)
+    private static let pattern = try! NSRegularExpression(pattern: #"\(("# + BadgeCount.pattern + #")\)"#)
 
     static func counts(for bundleIdentifiers: Set<String>) -> [String: String] {
         var out: [String: String] = [:]
@@ -34,12 +34,12 @@ enum WindowTitleReader {
     static func extractCount(from title: String) -> String? {
         let whole = NSRange(title.startIndex..., in: title)
         guard let match = pattern.firstMatch(in: title, range: whole),
-              let digits = Range(match.range(at: 1), in: title) else { return nil }
-        // `(0)` is an app spelling out that nothing is unread — not a badge worth drawing.
-        guard let count = Int(title[digits].replacingOccurrences(of: ",", with: "")), count > 0 else {
+              let digits = Range(match.range(at: 1), in: title),
+              let count = BadgeCount.decimalDigits(from: String(title[digits])),
+              count != "0" else {
             return nil
         }
-        return String(count)
+        return count
     }
 
     /// The main window first — it is the one that carries the count when an app has several.

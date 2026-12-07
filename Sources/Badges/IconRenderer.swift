@@ -124,10 +124,14 @@ enum IconRenderer {
     }
 
     /// Dock labels can be counts, arbitrary strings, or a bullet for "some activity".
-    private static func normalize(_ raw: String) -> String {
+    static func normalize(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed == "•" || trimmed == "●" { return "" }
-        if let n = Int(trimmed) { return n > 99 ? "99+" : String(n) }
+        if trimmed == "\u{2022}" || trimmed == "\u{25CF}" { return "" }
+        let hasPlus = trimmed.hasSuffix("+")
+        let count = hasPlus ? String(trimmed.dropLast()) : trimmed
+        if let digits = BadgeCount.decimalDigits(from: count) {
+            return digits.count > 2 ? "99+" : digits + (hasPlus ? "+" : "")
+        }
         return trimmed.count > 4 ? String(trimmed.prefix(4)) : trimmed
     }
 }
