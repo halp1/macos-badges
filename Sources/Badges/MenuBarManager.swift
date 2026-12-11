@@ -14,6 +14,9 @@ final class MenuBarManager {
     private var phase = 0
     private var cancellables = Set<AnyCancellable>()
     private var lastLayout: [String] = []
+    /// Bundle identifier by pid. Kept from launch notifications because querying
+    /// LaunchServices on every tick is the costliest thing this app would otherwise do.
+    private var running: [pid_t: String] = [:]
 
     /// Set by the app delegate so right-click menus can open Settings.
     var openSettings: (() -> Void)?
@@ -29,10 +32,14 @@ final class MenuBarManager {
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
+                MainActor.assumeIsolated {
+                    self?.updateRunning()
+                    self?.refresh()
+                }
             }
         }
 
+        updateRunning()
         apply()
     }
 
@@ -48,6 +55,8 @@ final class MenuBarManager {
                 if let fresh = store.data.items.first(where: { $0.id == m.config.id }) {
                     m.config = fresh
                 }
+                // Settings such as icon size change the drawing without changing the item.
+                m.drawn = nil
             }
         }
         restartTimers()
@@ -97,21 +106,33 @@ final class MenuBarManager {
 
     // MARK: - Refresh
 
+    private func updateRunning() {
+        running = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            if let id = app.bundleIdentifier { running[app.processIdentifier] = id }
+        }
+    }
+
     func refresh() {
         let titleCandidates = Set(enabledItems.filter(\.detection.readsTitle).map(\.bundleIdentifier))
         reader.read(titleCandidates: titleCandidates) { [weak self] snapshot in
             guard let self else { return }
+            let changed = snapshot.dock != self.dockBadges
+                || snapshot.titles != self.titleBadges
+                || snapshot.hasAccess != self.hasAccess
             self.dockBadges = snapshot.dock
             self.titleBadges = snapshot.titles
             self.hasAccess = snapshot.hasAccess
-            Log.debug("access=\(snapshot.hasAccess) dock=\(snapshot.dock) titles=\(snapshot.titles)")
-            // Recorded so `defaults read com.local.badges diagnostics` reports the state of
-            // the real app process. Running the binary from a terminal is misleading: TCC
-            // attributes those calls to the terminal, which may have its own grant.
-            UserDefaults.standard.set(
-                "access=\(snapshot.hasAccess) dock=\(snapshot.dock.count) titles=\(snapshot.titles.count) items=\(self.managed.count)",
-                forKey: "diagnostics"
-            )
+            if changed {
+                Log.debug("access=\(snapshot.hasAccess) dock=\(snapshot.dock) titles=\(snapshot.titles)")
+                // Recorded so `defaults read com.local.badges diagnostics` reports the state of
+                // the real app process. Running the binary from a terminal is misleading: TCC
+                // attributes those calls to the terminal, which may have its own grant.
+                UserDefaults.standard.set(
+                    "access=\(snapshot.hasAccess) dock=\(snapshot.dock.count) titles=\(snapshot.titles.count) items=\(self.managed.count)",
+                    forKey: "diagnostics"
+                )
+            }
             self.redraw()
         }
     }
@@ -131,10 +152,11 @@ final class MenuBarManager {
 
     private func redraw() {
         let settings = store.data
+        let runningIDs = Set(running.values)
         for m in managed {
             let config = m.config
             let badge = self.badge(for: config)
-            let running = config.isRunning
+            let running = runningIDs.contains(config.bundleIdentifier)
 
             var hidden = false
             var dimmed = false
@@ -154,16 +176,23 @@ final class MenuBarManager {
                 }
             }
 
-            m.statusItem.isVisible = !hidden
-            guard !hidden else { continue }
-
-            let image = IconRenderer.statusImage(for: config, options: .init(
+            let options = IconRenderer.Options(
                 size: settings.iconSize.points,
                 badge: badge,
                 dimmed: dimmed,
                 animation: settings.unreadAnimation,
                 phase: phase
-            ))
+            )
+            let state = DrawnState(hidden: hidden, options: options)
+            // Every assignment makes AppKit re-render and re-snapshot the status item, so
+            // only touch it when what it shows actually changed.
+            guard state != m.drawn else { continue }
+            m.drawn = state
+
+            if m.statusItem.isVisible == hidden { m.statusItem.isVisible = !hidden }
+            guard !hidden else { continue }
+
+            let image = IconRenderer.statusImage(for: config, options: options)
             m.statusItem.button?.image = image
             m.statusItem.button?.toolTip = badge.map { "\(config.name) — \($0)" } ?? config.name
             Log.debug("draw \(config.name): badge=\(badge ?? "nil") dimmed=\(dimmed) size=\(image.size) visible=\(m.statusItem.isVisible)")
@@ -277,9 +306,30 @@ final class MenuBarManager {
 
 // MARK: - Per-item controller
 
+struct DrawnState: Equatable {
+    var hidden: Bool
+    var size: CGFloat = 0
+    var badge: String?
+    var dimmed = false
+    var animation: ActivityAnimation = .none
+    /// Only meaningful while a badge is animating, so a still icon never differs by phase.
+    var phase = 0
+
+    init(hidden: Bool, options: IconRenderer.Options) {
+        self.hidden = hidden
+        guard !hidden else { return }
+        size = options.size
+        badge = options.badge
+        dimmed = options.dimmed
+        animation = options.animation
+        phase = options.badge != nil && options.animation != .none ? options.phase : 0
+    }
+}
+
 @MainActor
 private final class ManagedItem: NSObject {
     var config: MenuBarItem
+    var drawn: DrawnState?
     let statusItem: NSStatusItem
     private weak var manager: MenuBarManager?
 
