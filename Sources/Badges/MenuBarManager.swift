@@ -14,6 +14,7 @@ final class MenuBarManager {
     private var phase = 0
     private var cancellables = Set<AnyCancellable>()
     private var lastLayout: [String] = []
+    private lazy var titleObserver = TitleObserver { [weak self] in self?.refresh() }
     /// Bundle identifier by pid. Kept from launch notifications because querying
     /// LaunchServices on every tick is the costliest thing this app would otherwise do.
     private var running: [pid_t: String] = [:]
@@ -115,6 +116,7 @@ final class MenuBarManager {
 
     func refresh() {
         let titleCandidates = Set(enabledItems.filter(\.detection.readsTitle).map(\.bundleIdentifier))
+        titleObserver.watch(Set(running.filter { titleCandidates.contains($0.value) }.keys))
         reader.read(titleCandidates: titleCandidates) { [weak self] snapshot in
             guard let self else { return }
             let changed = snapshot.dock != self.dockBadges
